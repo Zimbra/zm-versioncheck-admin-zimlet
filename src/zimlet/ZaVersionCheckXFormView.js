@@ -62,6 +62,65 @@ ZaVersionCheckXFormView.checkLastAttemptFailed = function() {
 	return (this.getInstanceValue(ZaVersionCheck.A_zimbraVersionCheckLastAttempt) != this.getInstanceValue(ZaVersionCheck.A_zimbraVersionCheckLastSuccess));	
 }
 
+// Show the update alert only when a newer version is available.
+ZaVersionCheckXFormView.hasEligibleUpdate = function() {
+	return Boolean(ZaVersionCheck.getEligibleUpdate(this.getInstance ? this.getInstance() : null));
+};
+
+// Show the up-to-date message when there is no eligible update.
+ZaVersionCheckXFormView.noEligibleUpdate = function() {
+	return !ZaVersionCheckXFormView.hasEligibleUpdate.call(this);
+};
+
+// Give the update alert enough room for its message and links.
+ZaVersionCheckXFormView.UpdateAlertItem = function() {};
+XFormItemFactory.createItemType("_VERSION_CHECK_UPDATE_ALERT_", "version_check_update_alert",
+	ZaVersionCheckXFormView.UpdateAlertItem, Dwt_Alert_XFormItem);
+
+ZaVersionCheckXFormView.UpdateAlertItem.prototype.constructWidget = function() {
+	var alert = Dwt_Alert_XFormItem.prototype.constructWidget.call(this);
+	var content = alert.getHtmlElement().querySelector(".DwtAlertContent");
+	content.style.width = "100%";
+	content.closest("table").style.width = "100%";
+	return alert;
+};
+
+// Build the update message and links shown in the alert.
+ZaVersionCheckXFormView.getEligibleUpdateBannerHtml = function() {
+	var eligible = ZaVersionCheck.getEligibleUpdate(this.getInstance ? this.getInstance() : null);
+	if (!eligible) return "";
+
+	var banner = ZaVersionCheck.getUpdateBannerInfo(eligible);
+	var msg = AjxStringUtil.htmlEncode(banner.message);
+	var links = [];
+
+	var notesUrl = banner.releaseNotesURL;
+	if (notesUrl) {
+		links.push(
+			'<a href="' + AjxStringUtil.htmlEncode(notesUrl) + '" target="_blank" rel="noopener noreferrer" ' +
+			'style="color:#369; text-decoration:none; margin-left:16px; white-space:nowrap;">' +
+			AjxStringUtil.htmlEncode(com_zimbra_adminversioncheck.LBL_ReleaseNotes) + '</a>'
+		);
+	}
+
+	var downloadUrl = banner.downloadUrl;
+	if (downloadUrl) {
+		links.push(
+			'<a href="' + AjxStringUtil.htmlEncode(downloadUrl) + '" target="_blank" rel="noopener noreferrer" ' +
+			'style="color:#369; text-decoration:none; margin-left:16px; white-space:nowrap;">' +
+			AjxStringUtil.htmlEncode(com_zimbra_adminversioncheck.LBL_DownloadPackage) + '</a>'
+		);
+	}
+
+	return (
+		'<table cellspacing="0" cellpadding="0" border="0" style="width:100%;"><tr>' +
+			'<td style="text-align:left; vertical-align:middle;">' + msg + '</td>' +
+			'<td style="text-align:right; vertical-align:middle; white-space:nowrap; padding-left:16px;">' + links.join("") + '</td>' +
+		'</tr></table>'
+	);
+};
+
+
 ZaVersionCheckXFormView.prototype.setObject =
 function(entry) {
     this._containedObject = new Object();
@@ -103,6 +162,7 @@ function(entry) {
 	if(entry[ZaVersionCheck.A_zimbraVersionCheckUpdates]) {
 		this._containedObject[ZaVersionCheck.A_zimbraVersionCheckUpdates] = entry[ZaVersionCheck.A_zimbraVersionCheckUpdates]; 
 	}
+	this._containedObject.eligibleUpdate = entry.eligibleUpdate || null;
 	
 	this._localXForm.setInstance(this._containedObject);
 	//update the tab
@@ -139,6 +199,7 @@ ZaVersionCheckXFormView.getCustomHeight = function () {
     return "100%";
 }
 
+// Add update alerts and version details to the software updates view.
 ZaVersionCheckXFormView.myXFormModifier = function(xFormObject, entry) {
 	xFormObject.tableCssStyle = "width:100%;overflow:auto;";
 	var _tab1, _tab2;
@@ -249,8 +310,8 @@ ZaVersionCheckXFormView.myXFormModifier = function(xFormObject, entry) {
 					visibilityChangeEventSources:[ZaVersionCheck.A_zimbraVersionCheckUpdates],
 					items: [
 						{type:_GROUP_,
-							numCols:3,
-							colSizes:["275","100","300"],				
+							numCols:4,
+							colSizes:["200","100","250","250"],				
 							items:[
 								{ 
 									ref:ZaVersionCheck.A_zimbraVersionCheckUpdateShortversion, 
@@ -263,6 +324,10 @@ ZaVersionCheckXFormView.myXFormModifier = function(xFormObject, entry) {
 								},
 								{ 
 									ref:ZaVersionCheck.A_zimbraVersionCheckUpdateUpdateURL, 
+									type: _URL_, label:null,labelLocation:_NONE_, containerCssStyle:"text-align:center"
+								},
+								{ 
+									ref:ZaVersionCheck.A_zimbraVersionCheckUpdateReleaseNotesURL, 
 									type: _URL_, label:null,labelLocation:_NONE_, containerCssStyle:"text-align:center"
 								}
 							]
@@ -285,17 +350,18 @@ ZaVersionCheckXFormView.myXFormModifier = function(xFormObject, entry) {
                 content: com_zimbra_adminversioncheck.WARNING_LAST_ATTEMPT_FAILED,
                 colSpan:"*"
             },
-            { type: _DWT_ALERT_,cssClass: "DwtTabTable",
-                visibilityChecks:[[XForm.checkInstanceValueNotEmty,ZaVersionCheck.A_zimbraVersionCheckUpdates]],
+            { type: _VERSION_CHECK_UPDATE_ALERT_,cssClass: "DwtTabTable",
+                visibilityChecks:[ZaVersionCheckXFormView.hasEligibleUpdate],
                 visibilityChangeEventSources:[ZaVersionCheck.A_zimbraVersionCheckUpdates],
                 containerCssStyle: "padding-bottom:0px",
-                style: DwtAlert.WARNING,
+                style: DwtAlert.INFORMATION,
                 iconVisible: true,
-                content: com_zimbra_adminversioncheck.UpdatesAreAvailable,
-                colSpan:"*"
+                ref: ZaVersionCheck.A_zimbraVersionCheckUpdates,
+                getDisplayValue: ZaVersionCheckXFormView.getEligibleUpdateBannerHtml,
+                colSpan:"*",
             },
             { type: _DWT_ALERT_,cssClass: "DwtTabTable",
-                visibilityChecks:[[XForm.checkInstanceValueEmty,ZaVersionCheck.A_zimbraVersionCheckUpdates]],
+                visibilityChecks:[ZaVersionCheckXFormView.noEligibleUpdate],
                 visibilityChangeEventSources:[ZaVersionCheck.A_zimbraVersionCheckUpdates],
                 containerCssStyle: "padding-bottom:0px",
                 style: DwtAlert.INFORMATION,

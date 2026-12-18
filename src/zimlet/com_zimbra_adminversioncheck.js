@@ -66,6 +66,8 @@ ZaVersionCheck.A_zimbraVersionCheckUpdateBuildtype = "buildtype";
 ZaVersionCheck.A_zimbraVersionCheckUpdateUpdateURL = "updateURL";
 ZaVersionCheck.A_zimbraVersionCheckUpdateDescription = "description";
 ZaVersionCheck.A_zimbraVersionCheckUpdateShortversion = "shortversion";
+ZaVersionCheck.A_zimbraVersionCheckUpdateReleaseNotesURL = "releaseNotesURL";
+ZaVersionCheck.A_zimbraVersionCheckUpdateRelease = "release";
 
 if(ZaSettings) {
 	ZaSettings.SOFTWARE_UPDATES_VIEW = "softwareUpdatesView";
@@ -94,11 +96,103 @@ ZaVersionCheck.myXModel = {	items:[
 				{id:ZaVersionCheck.A_zimbraVersionCheckUpdateBuildtype, type:_STRING_},
 				{id:ZaVersionCheck.A_zimbraVersionCheckUpdateUpdateURL, type:_STRING_},
 				{id:ZaVersionCheck.A_zimbraVersionCheckUpdateDescription, type:_STRING_},
-				{id:ZaVersionCheck.A_zimbraVersionCheckUpdateShortversion, type:_STRING_}
+				{id:ZaVersionCheck.A_zimbraVersionCheckUpdateShortversion, type:_STRING_},
+				{id:ZaVersionCheck.A_zimbraVersionCheckUpdateReleaseNotesURL, type:_STRING_},
+				{id:ZaVersionCheck.A_zimbraVersionCheckUpdateRelease, type:_STRING_}
 			]
 		}
 	}
 ]};
+
+ZaVersionCheck.getInstalledVersion = function() {
+	if (ZaVersionCheck._cachedInstalledVersion) {
+		return ZaVersionCheck._cachedInstalledVersion;
+	}
+	if (window.ZaServerVersionInfo && ZaServerVersionInfo.version) {
+		ZaVersionCheck._cachedInstalledVersion = ZaServerVersionInfo.version;
+		return ZaVersionCheck._cachedInstalledVersion;
+	}
+	try {
+		var soapDoc = AjxSoapDoc.create("GetVersionInfoRequest", ZaZimbraAdmin.URN, null);
+		var respObj = ZaRequestMgr.invoke({ soapDoc: soapDoc }, {
+			controller: ZaApp.getInstance().getCurrentController()
+		});
+		var info = respObj && respObj.Body && respObj.Body.GetVersionInfoResponse && respObj.Body.GetVersionInfoResponse.info;
+		if (info && info[0] && info[0].version) {
+			ZaVersionCheck._cachedInstalledVersion = info[0].version;
+		}
+	} catch (ex) {
+		if (window.console && window.console.warn) console.warn("Failed to read installed version", ex);
+	}
+	return ZaVersionCheck._cachedInstalledVersion || null;
+};
+
+// Compare the numeric parts of two versions.
+ZaVersionCheck.compareVersions = function(v1, v2) {
+	if (!v1 || !v2) return 0;
+	var p1 = String(v1).replace(/^v/i, "").split(/[^0-9]+/);
+	var p2 = String(v2).replace(/^v/i, "").split(/[^0-9]+/);
+	var len = Math.max(p1.length, p2.length);
+	for (var i = 0; i < len; i++) {
+		var n1 = parseInt(p1[i] || "0", 10);
+		var n2 = parseInt(p2[i] || "0", 10);
+		if (n1 < n2) return -1;
+		if (n1 > n2) return 1;
+	}
+	return 0;
+};
+
+// Check whether an update is newer than the installed version.
+ZaVersionCheck.isUpdateEligible = function(updateObj) {
+	if (!updateObj || !updateObj.version) {
+		return false;
+	}
+	
+	var installedVer = ZaVersionCheck.getInstalledVersion();
+	if (!installedVer || ZaVersionCheck.compareVersions(installedVer, updateObj.version) >= 0) {
+		return false;
+	}
+
+	return true;
+};
+
+
+// Pick the newest update that is newer than the installed version.
+ZaVersionCheck.selectEligibleUpdate = function(updates) {
+	if (!updates || !updates.length) return null;
+	var best = null;
+	for (var i = 0; i < updates.length; i++) {
+		var candidate = updates[i];
+		if (ZaVersionCheck.isUpdateEligible(candidate)) {
+			if (!best || ZaVersionCheck.compareVersions(best.version, candidate.version) < 0) {
+				best = candidate;
+			}
+		}
+	}
+	return best;
+};
+
+// Use the selected update when available, or choose one from the update list.
+ZaVersionCheck.getEligibleUpdate = function(instance) {
+	if (!instance) return null;
+	return instance.eligibleUpdate || ZaVersionCheck.selectEligibleUpdate(instance[ZaVersionCheck.A_zimbraVersionCheckUpdates]);
+};
+
+// Add the update version to the localized banner message.
+ZaVersionCheck.formatBannerMessage = function(updateObj) {
+	if (!updateObj || !updateObj.shortversion || !updateObj.version) return "";
+	const version = updateObj.shortversion || updateObj.version;
+	return AjxMessageFormat.format(com_zimbra_adminversioncheck.UpdatesAreAvailable, [version]);
+};
+
+// Gather the message and links shared by the update banners.
+ZaVersionCheck.getUpdateBannerInfo = function(updateObj) {
+	return {
+		message: ZaVersionCheck.formatBannerMessage(updateObj),
+		releaseNotesURL: updateObj.releaseNotesURL || "",
+		downloadUrl: updateObj.updateURL || ZaVersionCheck.downloadUrl
+	};
+};
 
 ZaVersionCheck.getAttemptTime =
 function (serverStr) {
@@ -195,6 +289,7 @@ function(by, val) {
 		if(batchResp.VersionCheckResponse) {
 			var resp = batchResp.VersionCheckResponse[0];
 			this[ZaVersionCheck.A_zimbraVersionCheckUpdates] = [];
+			this.eligibleUpdate = null;
 			if(resp && resp.versionCheck && resp.versionCheck[0] && resp.versionCheck[0].updates) {
 				if(resp.versionCheck[0].updates instanceof Array && resp.versionCheck[0].updates.length>0 && 
 				resp.versionCheck[0].updates[0].update && resp.versionCheck[0].updates[0].update.length>0) {
@@ -202,7 +297,8 @@ function(by, val) {
 					for(var i = 0; i< cnt; i++) {
 						this[ZaVersionCheck.A_zimbraVersionCheckUpdates].push(resp.versionCheck[0].updates[0].update[i]);
 					}
-					this.isAvailable = true;
+					this.eligibleUpdate = ZaVersionCheck.selectEligibleUpdate(this[ZaVersionCheck.A_zimbraVersionCheckUpdates]);
+					this.isAvailable = Boolean(this.eligibleUpdate);
 				}
 			}
 		}
@@ -309,18 +405,34 @@ if(ZaOverviewPanelController.treeModifiers)
 if (ZaHome && ZaHome.myXModel) {
     ZaHome.A2_versionUpdateAvailable = "versionUpdateAvailable";
     ZaHome.A2_updateMessage = "A2_updateMessage";
+	ZaHome.A2_releaseNotesURL = "A2_releaseNotesURL";
+	ZaHome.A2_downloadUrl = "A2_downloadUrl";
     ZaHome.myXModel.items.push(
         {id:ZaHome.A2_versionUpdateAvailable, type:_ENUM_, ref: "attrs/" + ZaHome.A2_versionUpdateAvailable, choices: ZaModel.BOOLEAN_CHOICES}
     );
     ZaHome.myXModel.items.push(
-        {id:ZaHome.A2_updateMessage, type:_STRING_, ref: "attrs/" + ZaHome.A2_updateMessage}
+        {id:ZaHome.A2_updateMessage, type:_STRING_, ref: "attrs/" + ZaHome.A2_updateMessage},
+        {id:ZaHome.A2_releaseNotesURL, type:_STRING_, ref: "attrs/" + ZaHome.A2_releaseNotesURL},
+        {id:ZaHome.A2_downloadUrl, type:_STRING_, ref: "attrs/" + ZaHome.A2_downloadUrl}
     );
+    // Load the update message and links for the home page.
     ZaHome.loadVersionMethod =
     function () {
 
         this.attrs[ZaHome.A2_versionUpdateAvailable] = false;
-        // TODO: should use the load method to get version information
-        this.attrs[ZaHome.A2_updateMessage] = "Zimbra 8.1 is available";
+        this.attrs[ZaHome.A2_updateMessage] = "";
+        this.attrs[ZaHome.A2_releaseNotesURL] = "";
+        this.attrs[ZaHome.A2_downloadUrl] = "";
+
+        var vc = new ZaVersionCheck();
+        vc.load();
+        if (vc.isAvailable && vc.eligibleUpdate) {
+            var banner = ZaVersionCheck.getUpdateBannerInfo(vc.eligibleUpdate);
+            this.attrs[ZaHome.A2_versionUpdateAvailable] = true;
+            this.attrs[ZaHome.A2_updateMessage] = banner.message;
+            this.attrs[ZaHome.A2_releaseNotesURL] = banner.releaseNotesURL;
+            this.attrs[ZaHome.A2_downloadUrl] = banner.downloadUrl;
+        }
     }
     ZaItem.loadMethods["ZaHome"].push(ZaHome.loadVersionMethod);
 }
@@ -333,25 +445,75 @@ if(ZaTabView.XFormModifiers["ZaHomeXFormView"]) {
         tree.setSelectionByPath(path, false);
     }
 
-    ZaVersionCheck.HomeXFormModifier = function(xFormObject) {
-        if(ZaSettings.ENABLED_UI_COMPONENTS[ZaSettings.SOFTWARE_UPDATES_VIEW] || ZaSettings.ENABLED_UI_COMPONENTS[ZaSettings.CARTE_BLANCHE_UI]) {
-            var infoItem = ZaHomeXFormView.getWarningPanelItem(xFormObject);
-            infoItem.items.push(
-                {type:_GROUP_, numCols:3,  width:"100%", colSizes:ZaHomeXFormView.getWarningPanelCol(),
-                    visibilityChecks:[[XForm.checkInstanceValue,ZaHome.A2_versionUpdateAvailable,true]],
-                    items:[
-                    {type:_OUTPUT_, ref: ZaHome.A2_versionUpdateAvailable,
-                        getDisplayValue: function (value){
+    ZaHomeXFormView.onOpenReleaseNotes = function() {
+        var instance = this.getInstance ? this.getInstance() : null;
+        var url = instance && instance.attrs ? instance.attrs[ZaHome.A2_releaseNotesURL] : "";
+        if (url) window.open(url, "_blank", "noopener,noreferrer");
+    };
+
+    ZaHomeXFormView.onOpenDownloadPackage = function() {
+        var instance = this.getInstance ? this.getInstance() : null;
+        var url = (instance && instance.attrs && instance.attrs[ZaHome.A2_downloadUrl]) || ZaVersionCheck.downloadUrl;
+        if (url) window.open(url, "_blank", "noopener,noreferrer");
+    };
+
+	// Add the update banner to the home page.
+	ZaVersionCheck.HomeXFormModifier = function(xFormObject) {
+    if (ZaSettings.ENABLED_UI_COMPONENTS[ZaSettings.VERSION_CHECK_VIEW] || ZaSettings.ENABLED_UI_COMPONENTS[ZaSettings.CARTE_BLANCHE_UI]) {
+        var infoBannerItem = ZaHomeXFormView.getInfoPanelItem(xFormObject);
+
+        if (infoBannerItem && infoBannerItem.items) {
+            infoBannerItem.items.push({
+                type: _GROUP_,
+                numCols: 3,
+                colSpan: "*",
+                colSizes: ["20px", "*", "270px"],
+                tableCssClass: "DwtAlert DwtAlertInfo",
+                tableCssStyle: "width: 98%; margin: 0 auto; padding: 8px 12px; box-sizing: border-box; font-weight: unset",
+                visibilityChecks: [[XForm.checkInstanceValue, ZaHome.A2_versionUpdateAvailable, true]],
+                visibilityChangeEventSources: [ZaHome.A2_versionUpdateAvailable],
+                items: [
+                    {
+                        type: _OUTPUT_,
+                        ref: ZaHome.A2_versionUpdateAvailable,
+                        getDisplayValue: function(value) {
                             if (value) {
-                                return AjxImg.getImageHtml ("Information");
+                                return AjxImg.getImageHtml("Information");
                             }
                         }
                     },
-                    {type:_OUTPUT_, ref: ZaHome.A2_updateMessage},
-                    {type:_OUTPUT_, value:com_zimbra_adminversioncheck.LBL_ViewUpdate, containerCssStyle:"cursor:pointer;color:white",onClick: ZaHomeXFormView.onViewVersionUpdate}
-                ]});
+                    {
+                        type: _OUTPUT_,
+                        ref: ZaHome.A2_updateMessage
+                    },
+                    {
+                        type: _GROUP_,
+                        numCols: 2,
+                        colSizes: ["auto", "auto"],
+                        containerCssStyle: "text-align: right; white-space: nowrap;",
+                        cssStyle: "margin-left: auto;",
+                        items: [
+                            {
+                                type: _OUTPUT_,
+                                value: com_zimbra_adminversioncheck.LBL_ReleaseNotes,
+                                visibilityChecks: [[XForm.checkInstanceValueNotEmty, ZaHome.A2_releaseNotesURL]],
+                                containerCssStyle: "cursor:pointer; color:#369; padding-left: 16px; white-space: nowrap;",
+                                onClick: ZaHomeXFormView.onOpenReleaseNotes
+                            },
+                            {
+                                type: _OUTPUT_,
+                                value: com_zimbra_adminversioncheck.LBL_DownloadPackage,
+                                visibilityChecks: [[XForm.checkInstanceValueNotEmty, ZaHome.A2_downloadUrl]],
+                                containerCssStyle: "cursor:pointer; color:#369; padding-left: 16px; white-space: nowrap;",
+                                onClick: ZaHomeXFormView.onOpenDownloadPackage
+                            }
+                        ]
+                    }
+                ]
+            });
         }
     }
+};
 
     ZaTabView.XFormModifiers["ZaHomeXFormView"].push(ZaVersionCheck.HomeXFormModifier);
 }
@@ -362,11 +524,15 @@ if (ZaTask && ZaTask.myXModel){
 	ZaTask.A2_versionUpdateAvailable = "versionUpdateAvailableForTask";
 	ZaTask.A2_versionHasError = "versionHasError";
 	ZaTask.A2_versionUpdateMessage = "updateMessageForTask";
+	ZaTask.A2_versionReleaseNotesURL = "releaseNotesURLForTask";
+	ZaTask.A2_versionDownloadUrl = "downloadUrlForTask";
 	ZaTask.myXModel.items.push(
 	    {id:ZaTask.A2_versionUpdateAvailable, type:_ENUM_, ref: "attrs/" + ZaTask.A2_versionUpdateAvailable, choices: ZaModel.BOOLEAN_CHOICES}
 	);
 	ZaTask.myXModel.items.push(
-	    {id:ZaTask.A2_versionUpdateMessage, type:_STRING_, ref: "attrs/" + ZaTask.A2_versionUpdateMessage}
+	    {id:ZaTask.A2_versionUpdateMessage, type:_STRING_, ref: "attrs/" + ZaTask.A2_versionUpdateMessage},
+	    {id:ZaTask.A2_versionReleaseNotesURL, type:_STRING_, ref: "attrs/" + ZaTask.A2_versionReleaseNotesURL},
+	    {id:ZaTask.A2_versionDownloadUrl, type:_STRING_, ref: "attrs/" + ZaTask.A2_versionDownloadUrl}
 	);
 	ZaTask.myXModel.items.push({id: ZaTask.A2_versionCanBeShown, type:_ENUM_, choices: ZaModel.BOOLEAN_CHOICES, defaultValue: false});
 	ZaTask.myXModel.items.push({id: ZaTask.A2_versionHasError, type:_ENUM_, choices: ZaModel.BOOLEAN_CHOICES, defaultValue: false});
@@ -376,8 +542,24 @@ if (ZaTask && ZaTask.myXModel){
 		function () {
 		    this.attrs[ZaTask.A2_versionUpdateAvailable] = false;
 		    this.attrs[ZaTask.A2_versionUpdateMessage] = "";
+		    this.attrs[ZaTask.A2_versionReleaseNotesURL] = "";
+		    this.attrs[ZaTask.A2_versionDownloadUrl] = "";
 		}
 		ZaItem.loadMethods["ZaTask"].push(ZaTask.loadVersionMethod);
+
+		// Open the release notes linked from the task notification.
+		ZaVersionCheck.goToReleaseNotesURL = function() {
+			var taskController = ZaZimbraAdmin.getInstance().getTaskController();
+			var url = taskController.getInstanceValue(ZaTask.A2_versionReleaseNotesURL);
+			if (url) window.open(url, "_blank", "noopener,noreferrer");
+		}
+
+		// Open the update download linked from the task notification.
+		ZaVersionCheck.goToDownloadUrl = function(){
+			var taskController = ZaZimbraAdmin.getInstance().getTaskController();
+			var url = taskController.getInstanceValue(ZaTask.A2_versionDownloadUrl) || ZaVersionCheck.downloadUrl;
+			window.open(url, "_blank", "noopener,noreferrer");
+		}
 
 		ZaVersionCheck.taskContentViewXFormModifier = function(xFormObject) {
 			if( !ZaSettings.ENABLED_UI_COMPONENTS[ZaSettings.SOFTWARE_UPDATES_VIEW] &&
@@ -413,8 +595,17 @@ if (ZaTask && ZaTask.myXModel){
 							containerCssClass: "ZaLinkedItem",
 							onClick: ZaHomeXFormView.onViewVersionUpdate
 						},
-						{type:_OUTPUT_, align:_RIGHT_, value:com_zimbra_adminversioncheck.LBL_GO_TO_DOWNLOAD_URL,
-							visibilityChecks:[[XForm.checkInstanceValue, ZaTask.A2_versionHasError, false], [XForm.checkInstanceValue, ZaTask.A2_versionUpdateAvailable, true]],
+						{type:_OUTPUT_, align:_RIGHT_, value:com_zimbra_adminversioncheck.LBL_ReleaseNotes,
+							visibilityChecks:[[XForm.checkInstanceValue, ZaTask.A2_versionHasError, false],
+								[XForm.checkInstanceValue, ZaTask.A2_versionUpdateAvailable, true],
+								[XForm.checkInstanceValueNotEmty, ZaTask.A2_versionReleaseNotesURL]],
+							visibilityChangeEventSources:[ZaTask.A2_versionHasError, ZaTask.A2_versionUpdateAvailable, ZaTask.A2_versionReleaseNotesURL],
+							containerCssClass: "ZaLinkedItem",
+							onClick: ZaVersionCheck.goToReleaseNotesURL
+						},
+						{type:_OUTPUT_, align:_RIGHT_, value:com_zimbra_adminversioncheck.LBL_DownloadPackage,
+							visibilityChecks:[[XForm.checkInstanceValue, ZaTask.A2_versionHasError, false],
+								[XForm.checkInstanceValue, ZaTask.A2_versionUpdateAvailable, true]],
 							visibilityChangeEventSources:[ZaTask.A2_versionHasError, ZaTask.A2_versionUpdateAvailable],
 							containerCssClass: "ZaLinkedItem",
 							onClick: ZaVersionCheck.goToDownloadUrl
@@ -426,9 +617,6 @@ if (ZaTask && ZaTask.myXModel){
 		}
 		ZaTabView.XFormModifiers["ZaTaskContentView"].push(ZaVersionCheck.taskContentViewXFormModifier);
 
-		ZaVersionCheck.goToDownloadUrl = function(){
-			window.open(ZaVersionCheck.downloadUrl, "_blank");
-		}
 
 		ZaTaskContentView.postLoadVersionUpdateInfo = function() {
 			if( !ZaSettings.ENABLED_UI_COMPONENTS[ZaSettings.SOFTWARE_UPDATES_VIEW] &&
@@ -436,23 +624,30 @@ if (ZaTask && ZaTask.myXModel){
 				return;
 			}
 
+			var canShow = false;
+			var msg = "";
+			var hasError = false;
+			var isAvailable = false;
+			var releaseNotesURL = "";
+			var downloadUrl = "";
+
 			if (this._versionCheck == null) {
 				this._versionCheck = new ZaVersionCheck();
 			}
 			this._versionCheck.load();
-
-			var canShow = false;
-			var msg = "";
-			var hasError = (this._versionCheck.errorMsg != "");
-			var isAvailable = this._versionCheck.isAvailable;
+			hasError = (this._versionCheck.errorMsg != "");
+			isAvailable = this._versionCheck.isAvailable;
 			if (hasError) {
 				canShow = true;
 				msg = com_zimbra_adminversioncheck.WARNING_CURRENT_ATTEMPT_FAILED;
-				//TODO: let user can see the this._versionCheck.errorMsg as detail, after he clicking the msg;
-			} else if (isAvailable) {
+					//TODO: let user can see the this._versionCheck.errorMsg as detail, after he clicking the msg;
+			} else if (isAvailable && this._versionCheck.eligibleUpdate) {
 				canShow = true;
-				msg = com_zimbra_adminversioncheck.UpdatesAreAvailable;
+				var banner = ZaVersionCheck.getUpdateBannerInfo(this._versionCheck.eligibleUpdate);
+				msg = banner.message;
 				//msg = "Zimbra 8.1 is available"; //test
+				releaseNotesURL = banner.releaseNotesURL;
+				downloadUrl = banner.downloadUrl;
 			}
 
 			var taskController = ZaZimbraAdmin.getInstance().getTaskController();
@@ -460,6 +655,8 @@ if (ZaTask && ZaTask.myXModel){
 			taskController.setInstanceValue(canShow, ZaTask.A2_versionCanBeShown);
 			taskController.setInstanceValue(isAvailable, ZaTask.A2_versionUpdateAvailable);
 			taskController.setInstanceValue(hasError, ZaTask.A2_versionHasError);
+			taskController.setInstanceValue(releaseNotesURL, ZaTask.A2_versionReleaseNotesURL);
+			taskController.setInstanceValue(downloadUrl, ZaTask.A2_versionDownloadUrl);
 
 			if (canShow) {
 				taskController.increaseNotificationCount(ZaTask.A2_versionUpdateMessage);
