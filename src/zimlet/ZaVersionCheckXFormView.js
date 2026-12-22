@@ -85,19 +85,27 @@ ZaVersionCheckXFormView.UpdateAlertItem.prototype.constructWidget = function() {
 	return alert;
 };
 
+ZaVersionCheckXFormView.getUpdateUrlHtml = function(value) {
+	var url = ZaVersionCheck.sanitizeExternalUrl(value);
+	if (!url) return "";
+	var encodedUrl = AjxStringUtil.htmlEncode(url);
+	return '<a href="' + encodedUrl.replace(/"/g, "&quot;") +
+		'" target="_blank" rel="noopener noreferrer">' + encodedUrl + '</a>';
+};
+
 // Build the update message and links shown in the alert.
 ZaVersionCheckXFormView.getEligibleUpdateBannerHtml = function() {
 	var eligible = ZaVersionCheck.getEligibleUpdate(this.getInstance ? this.getInstance() : null);
 	if (!eligible) return "";
 
 	var banner = ZaVersionCheck.getUpdateBannerInfo(eligible);
-	var msg = AjxStringUtil.htmlEncode(banner.message);
+	var msg = banner.message;
 	var links = [];
 
 	var notesUrl = banner.releaseNotesURL;
 	if (notesUrl) {
 		links.push(
-			'<a href="' + AjxStringUtil.htmlEncode(notesUrl) + '" target="_blank" rel="noopener noreferrer" ' +
+			'<a href="' + AjxStringUtil.htmlEncode(notesUrl).replace(/"/g, "&quot;") + '" target="_blank" rel="noopener noreferrer" ' +
 			'style="color:#369; text-decoration:none; margin-left:16px; white-space:nowrap;">' +
 			AjxStringUtil.htmlEncode(com_zimbra_adminversioncheck.LBL_ReleaseNotes) + '</a>'
 		);
@@ -106,7 +114,7 @@ ZaVersionCheckXFormView.getEligibleUpdateBannerHtml = function() {
 	var downloadUrl = banner.downloadUrl;
 	if (downloadUrl) {
 		links.push(
-			'<a href="' + AjxStringUtil.htmlEncode(downloadUrl) + '" target="_blank" rel="noopener noreferrer" ' +
+			'<a href="' + AjxStringUtil.htmlEncode(downloadUrl).replace(/"/g, "&quot;") + '" target="_blank" rel="noopener noreferrer" ' +
 			'style="color:#369; text-decoration:none; margin-left:16px; white-space:nowrap;">' +
 			AjxStringUtil.htmlEncode(com_zimbra_adminversioncheck.LBL_DownloadPackage) + '</a>'
 		);
@@ -324,11 +332,13 @@ ZaVersionCheckXFormView.myXFormModifier = function(xFormObject, entry) {
 								},
 								{ 
 									ref:ZaVersionCheck.A_zimbraVersionCheckUpdateUpdateURL, 
-									type: _URL_, label:null,labelLocation:_NONE_, containerCssStyle:"text-align:center"
+									type: _OUTPUT_, label:null,labelLocation:_NONE_, containerCssStyle:"text-align:center",
+									getDisplayValue: ZaVersionCheckXFormView.getUpdateUrlHtml
 								},
 								{ 
 									ref:ZaVersionCheck.A_zimbraVersionCheckUpdateReleaseNotesURL, 
-									type: _URL_, label:null,labelLocation:_NONE_, containerCssStyle:"text-align:center"
+									type: _OUTPUT_, label:null,labelLocation:_NONE_, containerCssStyle:"text-align:center",
+									getDisplayValue: ZaVersionCheckXFormView.getUpdateUrlHtml
 								}
 							]
 						}
