@@ -1,3 +1,4 @@
+
 /*
  * ***** BEGIN LICENSE BLOCK *****
  * Zimbra Collaboration Suite Server
@@ -73,6 +74,21 @@ function(ev) {
 		}
 		this._currentObject.refresh(false,true);
 		this._view.setObject(this._currentObject);
+
+		if (ZaTaskContentView && ZaTaskContentView.updateVersionUpdateInfo) {
+			ZaTaskContentView.updateVersionUpdateInfo(this._currentObject);
+		}
+		var homeController = ZaApp.getInstance()._controllers[ZaZimbraAdmin._HOME_VIEW];
+		if (homeController && homeController._currentObject && homeController._view) {
+			var home = homeController._currentObject;
+			home._versionCheckForRefresh = this._currentObject;
+			try {
+				home.refresh(false, true);
+			} finally {
+				delete home._versionCheckForRefresh;
+			}
+			homeController._view.setObject(home);
+		}
 	}	
 }
 
